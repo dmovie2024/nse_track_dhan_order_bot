@@ -19,6 +19,7 @@ class WatchItem:
     target_price: float
     dip_pct: float
     portfolio_pct: float = 0.0
+    series: str = "EQ"
 
 
 @dataclass(frozen=True)

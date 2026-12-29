@@ -481,6 +481,7 @@ class AdapterTests(unittest.TestCase):
 
         opener = Opener()
         feed = NseFeed(
+            series_by_symbol={"EMBASSY": "RR"},
             now=lambda: datetime(2026, 12, 29, 10, 0, 0, tzinfo=IST),
             sleep=lambda _: None,
             monotonic=lambda: 0.0,
@@ -505,6 +506,55 @@ class AdapterTests(unittest.TestCase):
         payload["equityResponse"][0]["metaData"].pop("pChange")
         derived = feed._parse_quote("EMBASSY", payload)
         self.assertAlmostEqual(derived.pchange, (426.01 - 426.69) / 426.69 * 100.0)
+
+    def test_watchlist_series_is_per_symbol(self) -> None:
+        from main import load_watchlist
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "watchlist.csv"
+            path.write_text(
+                "symbol,security_id,series,target_price,dip_pct,portfolio_pct\n"
+                "RELIANCE,2885,EQ,1400.00,-0.40,5\n"
+                "EMBASSY,12345,RR,430.00,-0.40,5\n",
+                encoding="utf-8",
+            )
+            items = load_watchlist(path)
+            self.assertEqual(
+                [(item.symbol, item.series) for item in items],
+                [("RELIANCE", "EQ"), ("EMBASSY", "RR")],
+            )
+
+            class EmptyResponse:
+                status = 200
+
+                def read(self) -> bytes:
+                    return b'{"equityResponse":[]}'
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args) -> None:
+                    return None
+
+            class Opener:
+                def __init__(self) -> None:
+                    self.urls: list[str] = []
+
+                def open(self, request, timeout=None):
+                    self.urls.append(request.full_url)
+                    return EmptyResponse()
+
+            opener = Opener()
+            feed = NseFeed(
+                series_by_symbol={item.symbol: item.series for item in items},
+                sleep=lambda _: None,
+                monotonic=lambda: 0.0,
+            )
+            feed._opener = opener
+            with self.assertRaises(Exception):
+                feed.quotes(["EMBASSY"])
+            quote_url = opener.urls[-1]
+            self.assertIn("series=RR&symbol=EMBASSY", quote_url)
 
     def test_dhan_env_credentials_are_unquoted(self) -> None:
         import os

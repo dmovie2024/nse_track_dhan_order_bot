@@ -13,12 +13,13 @@ import http.cookiejar
 import json
 import logging
 import math
+import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
-from typing import Callable, Any
+from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo
 
 from ports import FeedError, Quote
@@ -45,11 +46,13 @@ class NseFeed:
         base_url: str = "https://www.nseindia.in",
         quote_url: str = (
             "https://www.nseindia.in/api/NextApi/apiClient/GetQuoteApi"
-            "?functionName=getSymbolData&marketType=N&series=RR&symbol={symbol}"
+            "?functionName=getSymbolData&marketType=N&series={series}&symbol={symbol}"
         ),
         http_timeout: float = _DEFAULT_TIMEOUT,
         http_retries: int = 3,
         *,
+        series_by_symbol: Mapping[str, str] | None = None,
+        default_series: str = "EQ",
         sleep: Callable[[float], None] = time.sleep,
         now: Callable[[], datetime] | None = None,
         monotonic: Callable[[], float] = time.monotonic,
@@ -58,10 +61,17 @@ class NseFeed:
         self.quote_url = quote_url
         self.http_timeout = _valid_timeout(http_timeout)
         self.http_retries = max(0, int(http_retries))
+        self._default_series = _normalize_series(default_series, "EQ")
+        self._series_by_symbol = {
+            str(symbol).strip().upper(): _normalize_series(series, self._default_series)
+            for symbol, series in (series_by_symbol or {}).items()
+            if str(symbol).strip()
+        }
         self._sleep = sleep
         self._now = now or (lambda: datetime.now(IST))
         self._monotonic = monotonic
-        self._last_quotes: dict[str, tuple[float, Quote]] = {}
+        # Cache key is (symbol, series) because the series comes per watchlist row.
+        self._last_quotes: dict[tuple[str, str], tuple[float, Quote]] = {}
 
         self._cookies = http.cookiejar.CookieJar()
         self._opener = urllib.request.build_opener(
@@ -130,9 +140,28 @@ class NseFeed:
         self._reset_cookies()
         self._warm_up_once()
 
-    def _request_quote_json(self, symbol: str) -> Any:
-        encoded = urllib.parse.quote(symbol, safe="")
-        url = self.quote_url.format(symbol=encoded)
+    def _series_for(self, symbol: str) -> str:
+        return self._series_by_symbol.get(symbol, self._default_series)
+
+    def _quote_url_for(self, symbol: str, series: str) -> str:
+        encoded_symbol = urllib.parse.quote(symbol, safe="")
+        encoded_series = urllib.parse.quote(series, safe="")
+        if "{series}" in self.quote_url:
+            return self.quote_url.format(
+                symbol=encoded_symbol,
+                series=encoded_series,
+            )
+        url = self.quote_url.format(symbol=encoded_symbol)
+        # Backward compatibility for an old literal URL: watchlist series still wins.
+        return re.sub(
+            r"([?&]series=)[^&]*",
+            lambda match: f"{match.group(1)}{encoded_series}",
+            url,
+            count=1,
+        )
+
+    def _request_quote_json(self, symbol: str, series: str) -> Any:
+        url = self._quote_url_for(symbol, series)
         request = urllib.request.Request(
             url,
             headers=self._headers(accept="application/json, text/plain, */*"),
@@ -142,16 +171,16 @@ class NseFeed:
             raw = response.read()
         return json.loads(raw.decode("utf-8"))
 
-    def _fetch_quote_json(self, symbol: str) -> Any:
+    def _fetch_quote_json(self, symbol: str, series: str) -> Any:
         try:
-            return self._request_quote_json(symbol)
+            return self._request_quote_json(symbol, series)
         except urllib.error.HTTPError as exc:
             if exc.code not in (401, 403):
                 raise
             # Cookies can expire/rotate; warm a fresh session and retry once
             # within this attempt before consuming a backoff retry.
             self._rewarm()
-            return self._request_quote_json(symbol)
+            return self._request_quote_json(symbol, series)
 
     def _note_rate_limit(self) -> None:
         self._poll_multiplier *= 2.0
@@ -168,9 +197,11 @@ class NseFeed:
     def _quote_one(self, symbol: str) -> Quote:
         if not symbol:
             raise FeedError("empty symbol")
+        series = self._series_for(symbol)
+        cache_key = (symbol, series)
         # NSE snapshots are server-cached: never ask for the same symbol more
         # than once per 30 seconds, even if a caller polls faster.
-        cached = self._last_quotes.get(symbol)
+        cached = self._last_quotes.get(cache_key)
         if cached is not None:
             fetched_at, cached_quote = cached
             if self._monotonic() - fetched_at < _MIN_REQUEST_INTERVAL_SECONDS:
@@ -180,9 +211,9 @@ class NseFeed:
             try:
                 if not self._warmed:
                     self._warm_up_once()
-                payload = self._fetch_quote_json(symbol)
+                payload = self._fetch_quote_json(symbol, series)
                 quote = self._parse_quote(symbol, payload)
-                self._last_quotes[symbol] = (self._monotonic(), quote)
+                self._last_quotes[cache_key] = (self._monotonic(), quote)
                 return quote
             except urllib.error.HTTPError as exc:
                 last_error = exc
@@ -259,6 +290,11 @@ class NseFeed:
             pchange=pchange,
             ts=now.strftime("%H:%M:%S"),
         )
+
+
+def _normalize_series(value: Any, fallback: str) -> str:
+    text = str(value or "").strip().upper()
+    return text or fallback
 
 
 def _valid_timeout(value: Any) -> float:

@@ -43,7 +43,7 @@ class Config:
     nse_base_url: str = "https://www.nseindia.in"
     nse_quote_url: str = (
         "https://www.nseindia.in/api/NextApi/apiClient/GetQuoteApi"
-        "?functionName=getSymbolData&marketType=N&series=RR&symbol={symbol}"
+        "?functionName=getSymbolData&marketType=N&series={series}&symbol={symbol}"
     )
     dhan_profile_url: str = "https://api.dhan.co/v2/profile"
     dhan_orders_url: str = "https://api.dhan.co/v2/orders"

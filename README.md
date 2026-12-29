@@ -34,12 +34,13 @@ Keep the values wrapped in double quotes if your environment panel expects them;
 `watchlist.csv`:
 
 ```csv
-symbol,security_id,target_price,dip_pct,portfolio_pct
-RELIANCE,2885,1400.00,-0.40,5
-TCS,11536,3900.00,-0.40,5
+symbol,security_id,series,target_price,dip_pct,portfolio_pct
+RELIANCE,2885,EQ,1400.00,-0.40,5
+TCS,11536,EQ,3900.00,-0.40,5
 ```
 
 - `security_id` — Dhan instrument ID from the [Dhan instrument master](https://images.dhan.co/api-data/api-scrip-master.csv)
+- `series` — NSE series for that symbol (`EQ` for ordinary equity, `RR` for REITs such as `EMBASSY`, etc.); used in the NSE quote URL per row
 - `target_price` — your hard ceiling; the bot never pays more
 - `dip_pct` — per-symbol dip threshold (e.g. `-0.40` means -0.40% or deeper)
 - `portfolio_pct` — informational allocation field; beta sizing does not use it
@@ -139,8 +140,10 @@ Boundaries belong to the deeper row: exactly `-0.60` uses qty `2`, exactly `-1.0
 The feed uses the live NextApi URL:
 
 ```text
-https://www.nseindia.in/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=RR&symbol={symbol}
+https://www.nseindia.in/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series={series}&symbol={symbol}
 ```
+
+`{series}` and `{symbol}` are filled from each `watchlist.csv` row, so one watchlist can mix `EQ` and `RR` symbols.
 
 Response parsing in `adapters/nse_feed.py` reads:
 
@@ -158,7 +161,7 @@ Feed behavior:
 - Caches each symbol snapshot for 30 seconds
 - Raises `FeedError` after retries; the runner skips only that symbol and keeps polling
 
-> **Series note:** the configured URL uses `series=RR` (e.g. `EMBASSY`). NSE uses `series=EQ` for ordinary equities such as `RELIANCE` and `TCS`. If your watchlist contains EQ symbols, change `series=RR` to `series=EQ` in `[nse] quote_url` in `config.ini`.
+> **Series note:** `series` is per-symbol data in `watchlist.csv`. Use `EQ` for ordinary equities like `RELIANCE`/`TCS`, and `RR` for REITs like `EMBASSY`. The old literal `series=RR` URL in `config.ini` is still tolerated, but the watchlist row's series takes precedence.
 
 ---
 
@@ -198,7 +201,7 @@ Order payload includes:
 
 ```text
 config.ini                  # poll, window, guards, endpoints, paths
-watchlist.csv               # symbols, Dhan security IDs, ceilings, dip thresholds
+watchlist.csv               # symbols, Dhan security IDs, NSE series, ceilings, dip thresholds
 ladder.csv                  # v0.2 qty ladder (ignored in beta mode)
 .env / .env.example         # CLIENT_CODE and TOKEN (never commit .env)
 ports.py                    # Quote, Feed/Broker Protocols, errors — stable contract

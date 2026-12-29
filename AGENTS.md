@@ -56,7 +56,7 @@ Adapters return project dataclasses/strings, never raw vendor dicts to the core.
 
 ```text
 config.ini                  # bot settings, endpoints, guards, file paths
-watchlist.csv               # human-edited symbols, security IDs, targets, dip thresholds
+watchlist.csv               # human-edited symbols, security IDs, NSE series, targets, dip thresholds
 ladder.csv                  # v0.2 qty ladder; ignored unless use_ladder=true
 .env                        # local secrets, never committed
 .env.example                # safe credential template
@@ -143,10 +143,10 @@ Currently configured to the live NextApi endpoint provided by the user:
 
 ```ini
 base_url = https://www.nseindia.in
-quote_url = https://www.nseindia.in/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=RR&symbol={symbol}
+quote_url = https://www.nseindia.in/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series={series}&symbol={symbol}
 ```
 
-**Series caveat:** this URL uses `series=RR` (e.g. `EMBASSY`). Ordinary equities such as `RELIANCE`/`TCS` use `series=EQ`. If watchlist symbols are EQ, edit `quote_url` in `config.ini` to `series=EQ`. Do not hardcode the series back into logic if it can remain config-driven.
+**Series handling:** `{series}` and `{symbol}` are filled per row from `watchlist.csv`. Use `EQ` for ordinary equities (`RELIANCE`, `TCS`) and `RR` for REITs (`EMBASSY`). `main.load_watchlist` stores `WatchItem.series`; `main.main` passes `{item.symbol: item.series}` to `NseFeed(series_by_symbol=...)`. `NseFeed._quote_url_for` formats the URL and also overrides a legacy literal `series=...` query value, so watchlist data is the source of truth. Cache key is `(symbol, series)`.
 
 ### `[dhan]` endpoints
 
@@ -160,13 +160,14 @@ Sandbox equivalents (commented in config) use base `https://sandbox.dhan.co/v2` 
 ### Watchlist schema — `watchlist.csv`
 
 ```csv
-symbol,security_id,target_price,dip_pct,portfolio_pct
-RELIANCE,2885,1400.00,-0.40,5
-TCS,11536,3900.00,-0.40,5
+symbol,security_id,series,target_price,dip_pct,portfolio_pct
+RELIANCE,2885,EQ,1400.00,-0.40,5
+TCS,11536,EQ,3900.00,-0.40,5
 ```
 
 - `symbol` uppercased, unique
 - `security_id` Dhan instrument ID (string)
+- `series` NSE series per symbol (`EQ`, `RR`, ...), uppercased; defaults to `EQ` if the column/blank value is omitted
 - `target_price` positive ceiling, never pay more
 - `dip_pct` zero or negative per-row threshold
 - `portfolio_pct` optional, default `0.0`, currently informational
@@ -293,7 +294,7 @@ Pure decision logic (no file/network/time I/O). `run_once(feed, broker, watchlis
 
 Data types:
 
-- `WatchItem(symbol, security_id, target_price, dip_pct, portfolio_pct=0.0)`
+- `WatchItem(symbol, security_id, target_price, dip_pct, portfolio_pct=0.0, series="EQ")`
 - `LadderRow(from_pct, to_pct, qty)` / `Ladder(rows)`
 - `SymbolDecision(symbol, quote, target_price, dip_pct, decision, reason, qty, selected)`
 - `StrategyResult(decisions, candidate)`
@@ -456,7 +457,7 @@ With no token it should log `TOKEN_INVALID` and exit 1 without orders.
 - Do not log the token, include it in exception text, or print `.env` contents.
 - Do not remove the 8s timeout, 1/3/9s backoff, 30s per-symbol cache, or 429 poll-interval doubling.
 - Do not change `exchangeSegment=NSE`, `productType=CNC`, `orderType=LIMIT`, `validity=DAY` without explicit instruction.
-- Do not assume fixed `series=RR` works for EQ symbols; it is config-driven and must match the watchlist series.
+- Do not hardcode a fixed series such as `RR`; series is per-symbol data in `watchlist.csv` and is wired into `NseFeed(series_by_symbol=...)`.
 - Do not add pip requirements or non-stdlib imports.
 - Do not commit `.env`, tokens, `log/`, or `__pycache__`.
 

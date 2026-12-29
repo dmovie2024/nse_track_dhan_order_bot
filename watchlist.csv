@@ -1,3 +1,3 @@
-symbol,security_id,target_price,dip_pct,portfolio_pct
-RELIANCE,2885,1400.00,-0.40,5
-TCS,11536,3900.00,-0.40,5
+symbol,security_id,series,target_price,dip_pct,portfolio_pct
+RELIANCE,2885,EQ,1400.00,-0.40,5
+TCS,11536,EQ,3900.00,-0.40,5

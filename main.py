@@ -167,7 +167,7 @@ def load_config(path: str | Path = "config.ini") -> Config:
                 "nse",
                 ("nse_quote_url", "quote_url"),
                 "https://www.nseindia.in/api/NextApi/apiClient/GetQuoteApi"
-                "?functionName=getSymbolData&marketType=N&series=RR&symbol={symbol}",
+                "?functionName=getSymbolData&marketType=N&series={series}&symbol={symbol}",
             )
         ).strip(),
         dhan_profile_url=str(
@@ -234,6 +234,7 @@ def load_watchlist(path: str | Path) -> list[WatchItem]:
             security_id = str(row.get("security_id") or "").strip()
             if not security_id:
                 raise ValueError(f"blank security_id for {symbol} at line {line_no}")
+            series = str(row.get("series") or "EQ").strip().upper() or "EQ"
             try:
                 target_price = float(str(row.get("target_price") or "").strip())
                 dip_pct = float(str(row.get("dip_pct") or "").strip())
@@ -262,6 +263,7 @@ def load_watchlist(path: str | Path) -> list[WatchItem]:
                     target_price=target_price,
                     dip_pct=dip_pct,
                     portfolio_pct=portfolio_pct,
+                    series=series,
                 )
             )
     if not items:
@@ -503,6 +505,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         quote_url=config.nse_quote_url,
         http_timeout=config.http_timeout,
         http_retries=config.http_retries,
+        series_by_symbol={item.symbol: item.series for item in watchlist},
     )
     broker = DhanBroker(
         token,
